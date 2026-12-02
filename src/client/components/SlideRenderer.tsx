@@ -12,6 +12,7 @@ import {
   SLIDE_CANVAS_HEIGHT_PT,
   SLIDE_CANVAS_WIDTH_PT,
 } from '../../core/constants';
+import { sanitizeSvgMarkup } from '../../core/svg-sanitizer';
 
 export interface SlideRendererProps {
   slide: SlidePage;
@@ -795,7 +796,7 @@ export const SlideRenderer: React.FC<SlideRendererProps> = ({
                   width={w}
                   height={h}
                   viewBox={el.svg.viewBox}
-                  dangerouslySetInnerHTML={{ __html: el.svg.markup }}
+                  dangerouslySetInnerHTML={{ __html: sanitizeSvgMarkup(el.svg.markup) }}
                 />
               )}
 

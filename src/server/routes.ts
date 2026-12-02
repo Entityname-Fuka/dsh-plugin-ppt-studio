@@ -18,6 +18,77 @@ export const PPT_STUDIO_API_PREFIX = '/dsh-ppt-studio/api';
 
 const MAX_JSON_BODY_BYTES = 50 * 1024 * 1024;
 
+const PRESENTATION_EXTENSIONS = new Set([
+  '.pptx',
+  '.ppt',
+  '.potx',
+  '.ppsx',
+  '.pptm',
+  '.potm',
+  '.ppsm',
+  '.odp',
+  '.key',
+]);
+
+const IMAGE_EXTENSIONS = new Set([
+  '.png',
+  '.jpg',
+  '.jpeg',
+  '.gif',
+  '.webp',
+  '.svg',
+  '.bmp',
+  '.ico',
+  '.avif',
+]);
+
+export interface PptStudioRoutesOptions {
+  allowedDirectories?: string[];
+}
+
+function isPresentationFile(filePath: string, pathMod: typeof import('node:path')): boolean {
+  return PRESENTATION_EXTENSIONS.has(pathMod.extname(filePath).toLowerCase());
+}
+
+function isImageFile(filePath: string, pathMod: typeof import('node:path')): boolean {
+  return IMAGE_EXTENSIONS.has(pathMod.extname(filePath).toLowerCase());
+}
+
+function normalizeDirForCompare(dirPath: string, pathMod: typeof import('node:path')): string {
+  const resolved = pathMod.resolve(dirPath);
+  return process.platform === 'win32' ? resolved.toLowerCase() : resolved;
+}
+
+function isPathWithinAllowedDirs(
+  absPath: string,
+  allowedDirs: Iterable<string>,
+  pathMod: typeof import('node:path'),
+): boolean {
+  const target = normalizeDirForCompare(absPath, pathMod);
+  for (const dir of allowedDirs) {
+    if (!dir || !dir.trim()) continue;
+    const base = normalizeDirForCompare(dir, pathMod);
+    const rel = pathMod.relative(base, target);
+    if (rel === '' || (!rel.startsWith('..') && !pathMod.isAbsolute(rel))) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function stripDeckForWire(deck: PresentationDeck): PresentationDeck {
+  if (!Array.isArray(deck.ai_edits) || deck.ai_edits.length === 0) {
+    return deck;
+  }
+  return {
+    ...deck,
+    ai_edits: deck.ai_edits.map((edit) => ({
+      ...edit,
+      before_snapshot: '',
+    })),
+  };
+}
+
 async function loadNodeFs(): Promise<typeof import('node:fs/promises')> {
   const specifier = 'node:fs/promises';
   return import(/* @vite-ignore */ specifier);
@@ -183,14 +254,94 @@ async function resolveTargetFilePath(
   return pathMod.resolve(trimmed);
 }
 
+async function resolveSessionCwd(
+  ctx: DshServerContext,
+  sessionId: string | undefined,
+): Promise<string | undefined> {
+  if (!sessionId || !sessionId.trim()) return undefined;
+  const sid = sessionId.trim();
+  let sessionCwd: string | undefined;
+
+  const sessions = getOptionalService(ctx, 'sessions');
+  if (sessions) {
+    try {
+      if (typeof sessions.get === 'function') {
+        const found = await Promise.resolve(sessions.get(sid));
+        sessionCwd = extractCwdFromRecord(found);
+      }
+      if (!sessionCwd && typeof sessions.list === 'function') {
+        const list = await Promise.resolve(sessions.list());
+        if (Array.isArray(list)) {
+          const match = list.find(
+            (item: any) => item?.id === sid || item?.header?.id === sid
+          );
+          sessionCwd = extractCwdFromRecord(match);
+        }
+      }
+    } catch {
+      // ignore
+    }
+  }
+
+  const sessionController = getOptionalService(ctx, 'sessionController');
+  if (!sessionCwd && sessionController) {
+    try {
+      for (const method of ['getSession', 'get', 'resolveAgent'] as const) {
+        if (typeof sessionController[method] === 'function') {
+          const res = await Promise.resolve(sessionController[method](sid));
+          sessionCwd = extractCwdFromRecord(res);
+          if (sessionCwd) break;
+        }
+      }
+    } catch {
+      // ignore
+    }
+  }
+
+  const sessionQuery = getOptionalService(ctx, 'sessionQuery');
+  if (!sessionCwd && sessionQuery) {
+    try {
+      if (typeof sessionQuery.readHeader === 'function') {
+        const header = await Promise.resolve(sessionQuery.readHeader(sid));
+        sessionCwd = extractCwdFromRecord(header);
+      }
+    } catch {
+      // ignore
+    }
+  }
+
+  const workspaceFiles = getOptionalService(ctx, 'workspaceFiles');
+  if (!sessionCwd && workspaceFiles && typeof workspaceFiles.getWorkspaceRoot === 'function') {
+    try {
+      const root = await Promise.resolve(workspaceFiles.getWorkspaceRoot(sid));
+      if (typeof root === 'string' && root.trim()) {
+        sessionCwd = root.trim();
+      }
+    } catch {
+      // ignore
+    }
+  }
+
+  return sessionCwd;
+}
+
 async function openFileWithOsDefaultApp(absPath: string): Promise<void> {
   const { spawn } = await loadNodeChildProcess();
   let command: string;
   let args: string[];
+  let env: NodeJS.ProcessEnv | undefined;
 
   if (process.platform === 'win32') {
-    command = 'cmd';
-    args = ['/c', 'start', '', absPath];
+    command = 'powershell.exe';
+    args = [
+      '-NoProfile',
+      '-NonInteractive',
+      '-WindowStyle',
+      'Hidden',
+      '-Command',
+      'Start-Process -LiteralPath $env:DSH_PPT_OPEN_PATH',
+    ];
+    env = { ...process.env, DSH_PPT_OPEN_PATH: absPath };
   } else if (process.platform === 'darwin') {
     command = 'open';
     args = [absPath];
@@ -205,6 +356,7 @@ async function openFileWithOsDefaultApp(absPath: string): Promise<void> {
         detached: true,
         stdio: 'ignore',
         windowsHide: true,
+        ...(env ? { env } : {}),
       });
       let settled = false;
       child.once('error', (err) => {
@@ -394,14 +546,52 @@ function buildContentDisposition(fileName: string): string {
 export function registerPptStudioRoutes(
   ctx: DshServerContext,
   registry: DeckRegistry,
-  toolsByName: ReadonlyMap<string, DshToolDefinition<any, any>>
+  toolsByName: ReadonlyMap<string, DshToolDefinition<any, any>>,
+  options?: PptStudioRoutesOptions,
 ): () => void {
   const sseClients = new Set<ServerResponse>();
+  const configuredAllowedDirs = (options?.allowedDirectories ?? []).filter(
+    (d): d is string => typeof d === 'string' && d.trim().length > 0,
+  );
+  const sessionAllowedDirs = new Set<string>();
   let unsubDeckChange: (() => void) | null = null;
   let currentWebServer: DshWebServerService | null = null;
   let currentRouteDisposer: (() => void) | null = null;
   let injectHandle: unknown = null;
   let disposed = false;
+
+  const collectAllowedDirs = async (
+    sessionId: string | undefined,
+    pathMod: typeof import('node:path'),
+    extraDirs?: Array<string | undefined>,
+  ): Promise<Set<string>> => {
+    const dirs = new Set<string>();
+    const sessionCwd = await resolveSessionCwd(ctx, sessionId);
+    if (sessionCwd) {
+      dirs.add(pathMod.resolve(sessionCwd));
+    } else if (configuredAllowedDirs.length === 0) {
+      dirs.add(pathMod.resolve(process.cwd()));
+    }
+    for (const d of configuredAllowedDirs) {
+      dirs.add(pathMod.resolve(d));
+    }
+    for (const d of sessionAllowedDirs) {
+      dirs.add(pathMod.resolve(d));
+    }
+    for (const deck of registry.listDecks()) {
+      if (deck.file_path && pathMod.isAbsolute(deck.file_path)) {
+        dirs.add(pathMod.dirname(pathMod.resolve(deck.file_path)));
+      }
+    }
+    if (extraDirs) {
+      for (const d of extraDirs) {
+        if (d && d.trim()) {
+          dirs.add(pathMod.resolve(d));
+        }
+      }
+    }
+    return dirs;
+  };
 
   const broadcastSse = (event: string, data: unknown): void => {
     if (sseClients.size === 0) return;
@@ -532,6 +722,22 @@ export function registerPptStudioRoutes(
         }
         const [fsMod, pathMod] = await Promise.all([loadNodeFs(), loadNodePath()]);
         const absPath = await resolveTargetFilePath(ctx, filePath, sessionId, pathMod);
+        if (!isPresentationFile(absPath, pathMod)) {
+          sendJson(res, 403, {
+            ok: false,
+            error: `拒绝打开非演示文稿文件：${pathMod.basename(absPath)}`,
+          });
+          return;
+        }
+        const userInitiated = body.userInitiated === true;
+        const allowedDirs = await collectAllowedDirs(sessionId, pathMod);
+        if (!userInitiated && !isPathWithinAllowedDirs(absPath, allowedDirs, pathMod)) {
+          sendJson(res, 403, {
+            ok: false,
+            error: '路径超出文件信任边界：请将该目录加入插件配置 allowedDirectories，或通过界面显式打开演示文稿',
+          });
+          return;
+        }
         let fileBuf: Buffer;
         try {
           fileBuf = await fsMod.readFile(absPath);
@@ -542,6 +748,9 @@ export function registerPptStudioRoutes(
             error: err instanceof Error ? err.message : String(err),
           });
           return;
+        }
+        if (userInitiated) {
+          sessionAllowedDirs.add(pathMod.dirname(absPath));
         }
         const imported = await importDeckFromPptxBuffer(new Uint8Array(fileBuf), {
           fileName: pathMod.basename(absPath),
@@ -608,6 +817,21 @@ export function registerPptStudioRoutes(
           });
           return;
         }
+        if (!isPresentationFile(absPath, pathMod)) {
+          sendJson(res, 403, {
+            ok: false,
+            error: `仅允许外部打开演示文稿文件：${pathMod.basename(absPath)}`,
+          });
+          return;
+        }
+        const allowedDirs = await collectAllowedDirs(sessionId, pathMod);
+        if (!isPathWithinAllowedDirs(absPath, allowedDirs, pathMod)) {
+          sendJson(res, 403, {
+            ok: false,
+            error: '路径超出文件信任边界：拒绝通过外部应用打开未授权目录中的文件',
+          });
+          return;
+        }
         await openFileWithOsDefaultApp(absPath);
         sendJson(res, 200, {
           ok: true,
@@ -639,7 +863,30 @@ export function registerPptStudioRoutes(
           return;
         }
         const [fsMod, pathMod] = await Promise.all([loadNodeFs(), loadNodePath()]);
-        const absPath = pathMod.resolve(rawPath);
+        const sessionId =
+          typeof body.sessionId === 'string' && body.sessionId.trim()
+            ? body.sessionId.trim()
+            : undefined;
+        const absPath = await resolveTargetFilePath(ctx, rawPath, sessionId, pathMod);
+        if (!isPresentationFile(absPath, pathMod)) {
+          sendJson(res, 403, {
+            ok: false,
+            error: `仅允许保存为演示文稿文件：${pathMod.basename(absPath)}`,
+          });
+          return;
+        }
+        const deckDir =
+          deck.file_path && pathMod.isAbsolute(deck.file_path)
+            ? pathMod.dirname(pathMod.resolve(deck.file_path))
+            : undefined;
+        const allowedDirs = await collectAllowedDirs(sessionId, pathMod, [deckDir]);
+        if (!isPathWithinAllowedDirs(absPath, allowedDirs, pathMod)) {
+          sendJson(res, 403, {
+            ok: false,
+            error: '保存路径超出文件信任边界：请在会话工作目录或插件 allowedDirectories 授权目录内保存',
+          });
+          return;
+        }
         await fsMod.mkdir(pathMod.dirname(absPath), { recursive: true });
         const buffer = await exportDeckToPptxBuffer(deck);
         await fsMod.writeFile(absPath, buffer);
@@ -745,11 +992,14 @@ export function registerPptStudioRoutes(
         }
         const [fsMod, pathMod] = await Promise.all([loadNodeFs(), loadNodePath()]);
         let targetPath = rawPath;
+        let deckDir: string | undefined;
+        if (deckId && registry.hasDeck(deckId)) {
+          const deck = registry.getEngine(deckId).getDeck();
+          if (deck?.file_path) {
+            deckDir = pathMod.dirname(pathMod.resolve(deck.file_path));
+          }
+        }
         if (!pathMod.isAbsolute(targetPath)) {
-          const deck = deckId ? registry.getEngine(deckId).getDeck() : undefined;
-          const deckDir = deck?.file_path
-            ? pathMod.dirname(deck.file_path)
-            : undefined;
           if (deckDir) {
             targetPath = pathMod.resolve(deckDir, targetPath);
           } else {
@@ -762,6 +1012,21 @@ export function registerPptStudioRoutes(
           }
         } else {
           targetPath = pathMod.resolve(targetPath);
+        }
+        if (!isImageFile(targetPath, pathMod)) {
+          sendJson(res, 403, {
+            ok: false,
+            error: `图片资源接口仅允许读取受支持的图片格式：${pathMod.basename(targetPath)}`,
+          });
+          return;
+        }
+        const allowedDirs = await collectAllowedDirs(undefined, pathMod, [deckDir]);
+        if (!isPathWithinAllowedDirs(targetPath, allowedDirs, pathMod)) {
+          sendJson(res, 403, {
+            ok: false,
+            error: '图片路径超出文件信任边界',
+          });
+          return;
         }
         let buf: Buffer;
         try {
@@ -843,7 +1108,7 @@ export function registerPptStudioRoutes(
       if (method === 'GET' && subPath === '/events') {
         if (!unsubDeckChange) {
           unsubDeckChange = registry.onDeckChange((fileId, deck) => {
-            broadcastSse('deck-updated', { fileId, deck });
+            broadcastSse('deck-updated', { fileId, deck: stripDeckForWire(deck) });
           });
         }
         res.writeHead(200, {
@@ -899,7 +1164,7 @@ export function registerPptStudioRoutes(
     unmountWebServer();
     currentWebServer = ws;
     unsubDeckChange = registry.onDeckChange((fileId, deck) => {
-      broadcastSse('deck-updated', { fileId, deck });
+      broadcastSse('deck-updated', { fileId, deck: stripDeckForWire(deck) });
     });
     currentRouteDisposer = ws.register({
       kind: 'prefix',

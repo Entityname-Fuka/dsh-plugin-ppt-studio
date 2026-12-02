@@ -35,7 +35,9 @@ export function apply(
     }
   }
 
-  const disposeRoutes = registerPptStudioRoutes(ctx, registry, toolsMap);
+  const disposeRoutes = registerPptStudioRoutes(ctx, registry, toolsMap, {
+    allowedDirectories: config?.allowedDirectories,
+  });
   disposers.push(disposeRoutes);
 
   ctx.logger?.info?.(

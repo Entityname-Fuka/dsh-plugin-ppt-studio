@@ -58,7 +58,9 @@ beforeAll(async () => {
     }),
   } as any;
 
-  registerPptStudioRoutes(fakeCtx, fakeRegistry, new Map());
+  registerPptStudioRoutes(fakeCtx, fakeRegistry, new Map(), {
+    allowedDirectories: [dir],
+  });
 
   const server = http.createServer((req, res) => handler!(req, res));
   await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
@@ -107,9 +109,19 @@ describe('image asset endpoint', () => {
     expect(r.buf.length).toBeGreaterThan(0);
   });
 
-  it('404s for a missing file', async () => {
-    const r = await fetchAsset(`path=${encodeURIComponent('/no/such/file.png')}`);
+  it('404s for a missing file within allowed directory', async () => {
+    const r = await fetchAsset(`path=${encodeURIComponent(path.join(fx.dir, 'no-such-file.png'))}`);
     expect(r.status).toBe(404);
+  });
+
+  it('403s for paths outside the File Trust Boundary or non-image extensions', async () => {
+    const outside = await fetchAsset(`path=${encodeURIComponent('/no/such/outside.png')}`);
+    expect(outside.status).toBe(403);
+
+    const nonImage = path.join(fx.dir, 'secret.txt');
+    writeFileSync(nonImage, 'secret', 'utf8');
+    const rTxt = await fetchAsset(`path=${encodeURIComponent(nonImage)}`);
+    expect(rTxt.status).toBe(403);
   });
 });
 

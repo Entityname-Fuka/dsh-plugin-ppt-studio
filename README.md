@@ -31,12 +31,12 @@
 
 ## 安装方式
 
-### 方式 1：直接从 GitHub 安装（推荐）
+### 方式 1：直接从 GitHub 安装（推荐，零构建开箱即用）
 
-仓库已配置 `prepare` 自动构建钩子，安装时会自动编译产出 `dist/`：
+仓库已内置 4 个最小插件运行时产物（详见 [ADR 0003](./docs/adr/0003-prebuilt-plugin-dist-for-github-install.md)），**无需本机 Node/npm 现场编译，也不受 pnpm 10 拦截构建脚本影响**，直接贴 GitHub 仓库链接即可激活：
 
 ```bash
-# 安装到 DSH Desktop 桌面端档案
+# 在 DSH Desktop 插件安装框中直接粘贴仓库链接，或使用命令安装：
 dsh plugin --profile desktop add github:Entityname-Fuka/dsh-plugin-ppt-studio
 
 # 或安装到 DSH Web 档案
@@ -45,12 +45,12 @@ dsh plugin --profile web add github:Entityname-Fuka/dsh-plugin-ppt-studio
 
 安装完成后**重启 DSH Desktop**（或重启 `dsh web` 并刷新浏览器）即可生效。
 
-### 方式 2：从 Release 安装包（`.tgz`）安装
+### 方式 2：从 Release 永久直链或安装包（`.tgz`）安装
 
-前往 [Releases 页面](https://github.com/Entityname-Fuka/dsh-plugin-ppt-studio/releases) 下载最新版本的 `.tgz` 安装包，执行：
+可直接在 DSH Desktop 插件框粘贴最新版永久直链，或前往 [Releases 页面](https://github.com/Entityname-Fuka/dsh-plugin-ppt-studio/releases) 下载 `.tgz`：
 
 ```bash
-dsh plugin --profile desktop add ./dsh-plugin-ppt-studio-<version>.tgz
+dsh plugin --profile desktop add https://github.com/Entityname-Fuka/dsh-plugin-ppt-studio/releases/latest/download/dsh-plugin-ppt-studio.tgz
 ```
 
 ### 方式 3：本地源码开发与调试
@@ -93,7 +93,7 @@ dsh plugin --profile desktop add <path-to-repo>
 # 类型检查
 npm run typecheck
 
-# 运行全套 Vitest 自动化测试（6 个测试文件，34 项用例）
+# 运行全套 Vitest 自动化测试（7 个测试文件，38 项用例）
 npm test
 
 # 构建插件包 (dist/core, dist/server, dist/client) 与独立预览宿主 (dist/)
@@ -110,6 +110,11 @@ python main.py --screenshot shots/preview.png
 
 ## 更新日志
 
+- **v1.1.0**
+  - **零构建 GitHub 直装**：仓库内置 4 个最小插件运行时产物（详见 [ADR 0003](./docs/adr/0003-prebuilt-plugin-dist-for-github-install.md)），移除强制 `prepare` 钩子，解决 DSH Desktop（pnpm 10）贴 GitHub 链接安装缺 `dist/` 报错问题，并同步提供固定文件名 Release 直链；
+  - **安全加固**：SVG 渲染新增严格 XSS 消毒（`sanitizeSvgMarkup`）；`open-file` / `save-file` / `open-external` / `/asset` 统一收口至「文件信任边界」（目录白名单 + 格式白名单），Windows 外部打开改用无 shell 注入风险的 PowerShell `-LiteralPath` 调用；
+  - **长会话性能瘦身**：`AI 编辑历史` 限制最多 30 条滚动保留，SSE 实时推送剥离快照本体，`.pptx` 侧边元数据导出不再携带会话级 `ai_edits`；
+  - **开源卫生**：补充 MIT `LICENSE`，清理历史测试硬编码路径与冗余笔误，解耦单测对预构建 `dist/` 的顺序依赖。
 - **v1.0.1（合并 [PR #1](https://github.com/Entityname-Fuka/dsh-plugin-ppt-studio/pull/1)，感谢 `@zenthos-z`）**
   - 新增 `prepare` 钩子并将 `scripts/build-plugin.mjs` 加入 `files`，修复 `github:` 依赖安装后缺少 `dist/` 导致无法激活的问题；
   - 将 `ppt-studio.css` 全局选择器收窄至 `.dsh-plugin-root`，彻底隔离宿主样式；

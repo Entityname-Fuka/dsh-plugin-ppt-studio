@@ -1,6 +1,16 @@
-# 依赖与构建产物
+# 依赖与构建产物（仅放行 4 个最小插件运行时文件以支持 GitHub 零构建直装，详见 docs/adr/0003）
 node_modules/
-dist/
+dist/*
+!dist/core/
+dist/core/*
+!dist/core/index.js
+!dist/server/
+dist/server/*
+!dist/server/index.js
+!dist/client/
+dist/client/*
+!dist/client/index.js
+!dist/client/ppt-studio.css
 *.tgz
 dsh-ppt-studio.exe
 

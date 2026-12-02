@@ -227,9 +227,7 @@ export function querySlideRegion(
     return a.shape_index - b.shape_index;
   });
 
-  const selectionMode: SelectionMode =
-    options?.selectionMode ??
-    (hits.length > 1 ? 'free-marquee' : hits.length === 1 ? 'free-marquee' : 'free-marquee');
+  const selectionMode: SelectionMode = options?.selectionMode ?? 'free-marquee';
 
   const textSummary =
     hits

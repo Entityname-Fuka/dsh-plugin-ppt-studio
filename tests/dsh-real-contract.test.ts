@@ -1,8 +1,11 @@
 // @vitest-environment jsdom
+import { execFileSync } from 'node:child_process';
+import { existsSync } from 'node:fs';
 import http from 'node:http';
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { homedir, tmpdir } from 'node:os';
 import path from 'node:path';
+import { pathToFileURL } from 'node:url';
 import React, { act } from 'react';
 import * as ReactDom from 'react-dom';
 import { createRoot, type Root } from 'react-dom/client';
@@ -119,8 +122,18 @@ describe('Real DSH Desktop Plugin Contract Verification', () => {
     let assertObjectJsonSchema: ((schema: unknown) => void) | null = null;
     let assertSupportedJsonSchema: ((schema: unknown) => void) | null = null;
     try {
-      const dshToolsPath =
-        'file:///C:/Users/ACR/.dsh/profiles/node_modules/@deepseek-ai/dsh-tools/lib/index.js';
+      const dshToolsPath = pathToFileURL(
+        path.join(
+          homedir(),
+          '.dsh',
+          'profiles',
+          'node_modules',
+          '@deepseek-ai',
+          'dsh-tools',
+          'lib',
+          'index.js',
+        ),
+      ).href;
       const mod: any = await import(/* @vite-ignore */ dshToolsPath);
       if (typeof mod.assertObjectJsonSchema === 'function') {
         assertObjectJsonSchema = mod.assertObjectJsonSchema;
@@ -250,7 +263,7 @@ describe('Real DSH Desktop Plugin Contract Verification', () => {
         const openFileRes = await httpRequest(port, {
           method: 'POST',
           path: `${PPT_STUDIO_API_PREFIX}/decks/open-file`,
-          body: { filePath: pptxPath },
+          body: { filePath: pptxPath, userInitiated: true },
         });
         expect(openFileRes.statusCode).toBe(200);
         expect(openFileRes.json().ok).toBe(true);
@@ -277,6 +290,12 @@ describe('Real DSH Desktop Plugin Contract Verification', () => {
 
   it('loads built dist/client/index.js via window.__ModuleLoader__.load and wires real DSH slots', async () => {
     const bundlePath = path.join(APP_ROOT, 'dist', 'client', 'index.js');
+    if (!existsSync(bundlePath)) {
+      execFileSync(process.execPath, [path.join(APP_ROOT, 'scripts', 'build-plugin.mjs')], {
+        cwd: APP_ROOT,
+        stdio: 'pipe',
+      });
+    }
     const code = await readFile(bundlePath, 'utf8');
     expect(code).toContain('window.__ModuleLoader__.load');
     expect(code).toContain('"dsh-plugin-ppt-studio"');

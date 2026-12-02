@@ -151,6 +151,7 @@ export interface DshServerContext {
 export interface PptStudioServerConfig {
   requireDesignMd?: boolean;
   loadSampleDeck?: boolean;
+  allowedDirectories?: string[];
   registry?: DeckRegistry;
 }
 

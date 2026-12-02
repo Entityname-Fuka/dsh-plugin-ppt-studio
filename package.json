@@ -1,6 +1,6 @@
 {
   "name": "dsh-plugin-ppt-studio",
-  "version": "1.0.1",
+  "version": "1.1.0",
   "description": "DSH Desktop PPT generation, editing, and fine-grained spatial context indexing plugin",
   "type": "module",
   "main": "./dist/server/index.js",
@@ -57,8 +57,7 @@
     "test": "vitest run",
     "build:preview": "vite build",
     "build:plugin": "node scripts/build-plugin.mjs",
-    "build": "npm run build:preview && npm run build:plugin",
-    "prepare": "npm run build"
+    "build": "npm run build:preview && npm run build:plugin"
   },
   "dependencies": {
     "jszip": "^3.10.1",

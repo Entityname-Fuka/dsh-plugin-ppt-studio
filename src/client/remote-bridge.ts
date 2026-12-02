@@ -454,6 +454,7 @@ export class RemoteDshClientBridge implements DshClientBridge {
         body: JSON.stringify({
           filePath,
           file_path: filePath,
+          userInitiated: true,
           ...(req.resourceAddress ? { resourceAddress: req.resourceAddress } : {}),
           ...(req.sessionId ? { sessionId: req.sessionId } : {}),
         }),

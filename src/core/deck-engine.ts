@@ -39,6 +39,8 @@ import type {
   ThemeDefinition,
 } from './types';
 
+export const MAX_AI_EDIT_HISTORY = 30;
+
 export class DesignGateError extends Error {
   constructor(message: string) {
     super(message);
@@ -2303,6 +2305,9 @@ export class DeckEngine {
       reverted: false,
     };
     this.deck.ai_edits.push(edit);
+    if (this.deck.ai_edits.length > MAX_AI_EDIT_HISTORY) {
+      this.deck.ai_edits.splice(0, this.deck.ai_edits.length - MAX_AI_EDIT_HISTORY);
+    }
     // ADR-0001: AI edit establishes a new Manual Undo Baseline and isolates manual undo/redo
     this.undoStack = [];
     this.redoStack = [];

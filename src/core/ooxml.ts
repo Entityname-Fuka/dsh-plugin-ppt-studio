@@ -610,8 +610,9 @@ ${slideRelsEntries}
     );
   }
 
-  // Lossless structured sidecar for DSH Studio round-trip fidelity
+  // Lossless structured sidecar for DSH Studio round-trip fidelity (GLOSSARY: strip session-only ai_edits)
   const sidecarDeck = cloneDeck(deck);
+  sidecarDeck.ai_edits = [];
   zip.file('ppt/dshStudio/index.json', JSON.stringify(sidecarDeck, null, 2));
 
   return zip.generateAsync({
