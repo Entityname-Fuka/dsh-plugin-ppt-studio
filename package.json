@@ -1,6 +1,6 @@
 {
   "name": "dsh-plugin-ppt-studio",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "description": "DSH Desktop PPT generation, editing, and fine-grained spatial context indexing plugin",
   "type": "module",
   "main": "./dist/server/index.js",
