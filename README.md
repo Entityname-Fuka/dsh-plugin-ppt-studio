@@ -1,77 +1,99 @@
 # dsh-plugin-ppt-studio
 
-面向 **DSH Desktop（DeepSeek Harness）** 的原生双面 PPT 生成、交互式编辑与细粒度空间上下文索引插件。支持直接打包挂载至 DSH Cordis 运行时，同时内置独立的三栏模拟宿主预览入口。
+面向 **DSH Desktop（DeepSeek Harness）** 的原生 PPT 生成、交互式编辑与精准空间上下文引用插件。支持直接挂载至 DSH Cordis 运行时，在右侧停靠栏无缝预览与编辑 `.pptx` 演示文稿，并与 Agent 进行元素级、框选区域级和整页级协作修改。
+
+![DSH PPT Studio 预览](./shots/preview.png)
 
 ---
 
 ## 核心功能
 
-- **原生 DSH 双面插件架构**：
-  - **服务端（`dist/server/index.js`）**：基于 Cordis 微内核注入 `tools` 服务，提供 30+ 个原子级 `slide_*` 演示文稿构建、文本/形状/表格/图表编辑、动画、主题与 AI 编辑撤销工具。
-  - **客户端（`dist/client/index.js`）**：注入 `sidebarRightTabs` 与 `slots`，在 DSH Desktop 右侧停靠栏、对话消息流及输入框无缝融合原生体验。
-- **传统 PPT 专业交互工作区**：
-  - 7 大 Ribbon 选项卡（开始 / 插入 / 美化 / 切换 / 动画 / 放映 / 视图）
-  - 左侧实时缩略图导览栏（添加页面、复制、删除、拖拽重排）
-  - 中央 `960 × 540 pt`（16:9）交互画布（拖拽移动、对齐参考线、8 向缩放、双击直接编辑文字、矢量图表与表格渲染）
-  - 演讲者备注栏、全屏放映模式（含演讲者视图）与底部缩放状态栏
-- **真实 `.pptx` OOXML 打包与解析**：
-  - 基于纯 JS `jszip` 生成符合标准 16:9 尺寸（`cx="12192000"`、`cy="6858000"`、`1 pt = 12700 EMU`）的 `.pptx` 文件，并内置 `ppt/dshStudio/index.json` 侧边元数据实现无损往返导入。
-- **DESIGN.md 前置契约与 JSX-like 页面编排**：
-  - 支持先通过 `slide_set_design` 锁定全篇配色/版式契约，再使用声明式 JSX/AST 快速生成多页幻灯片，自动分配稳定语义化 `shape_id` 与版本化 `ai_edits` 记录（支持 `slide_undo_ai_edit` 精准回滚）。
+- **`.pptx` 自动拦截与多标签工作区**
+  - 对话流中生成的 `.pptx` 产物卡片或本地 `.pptx` 文件可直接拦截并在 DSH 右侧独立工作区打开，支持多文档并行切换、一键新建标准 16:9 演示文稿或导入本地文件。
+- **50 个原生 `slide_*` Agent 工具**
+  - 基于 Cordis 微内核注入服务端工具，覆盖 `DESIGN.md` 视觉契约（`slide_set_design`）、声明式 JSX-like 整页编排、文本/形状/表格/图表/图片增删改查、主题与动画配置，以及独立的 `slide_undo_ai_edit` AI 编辑回滚。
+- **DSH 原生输入框引用芯片（元素 / 框选 / 整页三合一）**
+  - 支持点选单个元素、开启「自由框选模式」拖拽任意区域，或在画布右上角 / 缩略图一键 **「引用整页」**。
+  - 通过 DSH 原生 `inputActions.insertQuote(text, summary)` 直接在聊天输入框内生成紧凑、可整体删除的 **「PPT 引用」芯片**（无多余悬浮遮挡条），发送时自动携带 0-based 与 `pt` 严格零换算的空间结构化上下文。
+- **双通道人工 Undo/Redo 与顶部操作历史下拉跳转**
+  - 人工编辑历史与 AI 编辑历史双通道独立管理，最多记录 100 步人工操作，支持从顶部历史下拉菜单跨步回溯与跨页自动跳转。
+  - 拖拽移动/缩放仅在松手提交 1 条记录，演讲者备注按输入法提交与粘贴智能分段，避免冗余刷屏。
+- **传统 PPT 专业交互画布与真全屏放映**
+  - 7 大 Ribbon 选项卡（开始 / 插入 / 美化 / 切换 / 动画 / 放映 / 视图）、左侧缩略图拖拽重排、8 向缩放、智能对齐参考线、双击就地编辑文字、矢量图表与表格渲染。
+  - 基于 Fullscreen API 的系统级真全屏放映与演讲者视图。
+- **本地图片自动代理与标准 `.pptx` OOXML 往返**
+  - 内置 `GET /dsh-ppt-studio/api/asset` 资源端点，自动代理幻灯片中的本地绝对路径与相对路径插图，确保本地图片正常显示。
+  - 纯 JS `jszip` 生成符合标准 16:9 尺寸（`12192000 × 6858000 EMU`，`1 pt = 12700 EMU`）的 `.pptx` 文件，并附带 `ppt/dshStudio/index.json` 侧边元数据实现无损往返导入。
+- **严格样式作用域隔离**
+  - 所有插件样式收窄在 `.dsh-plugin-root` 作用域内，激活后不会影响 DSH 宿主的其他界面与控件样式。
 
 ---
 
-## DSH Desktop 插件安装方式
+## 安装方式
 
-1. 构建插件产物：
-   ```bash
-   npm install
-   npm run build
-   ```
-2. 将当前插件目录注册到 DSH Desktop（`desktop` 或 `web` 配置档案）：
-   ```bash
-   # 安装到 DSH Desktop 桌面端档案
-   dsh plugin --profile desktop add C:\Users\ACR\Desktop\app
+### 方式 1：直接从 GitHub 安装（推荐）
 
-   # 或安装到 DSH Web 档案
-   dsh plugin --profile web add C:\Users\ACR\Desktop\app
-   ```
-   插件清单通过 `package.json` 中的 `dsh.bundle`（指向数组格式 `./cordis.patch.yml`）、`dsh.client`（`platform: "web"`、`inject` 声明依赖包）与 `exports["./client"]`（指向 `window.__ModuleLoader__.load` 懒加载 CJS 产物 `./dist/client/index.js`）自动向 DSH Desktop 注入 48 个服务端 `slide_*` 工具、`/dsh-ppt-studio/api/*` HTTP/SSE 桥接以及前端右侧停靠栏与对话槽位。
+仓库已配置 `prepare` 自动构建钩子，安装时会自动编译产出 `dist/`：
 
----
+```bash
+# 安装到 DSH Desktop 桌面端档案
+dsh plugin --profile desktop add github:Entityname-Fuka/dsh-plugin-ppt-studio
 
-## 三大一致入口说明
+# 或安装到 DSH Web 档案
+dsh plugin --profile web add github:Entityname-Fuka/dsh-plugin-ppt-studio
+```
 
-1. **入口 1：对话流 `.pptx` 产物卡片（`conversation.message.artifact`）**
-   - 当 Agent 生成或更新 `.pptx` 文档时，对话流内渲染橙色 `P` 标识产物卡片（含文件名、体积、快捷操作菜单、独立窗口与分享按钮）。点击卡片即可在右侧停靠栏打开或聚焦对应演示文稿标签。
-2. **入口 2：右侧多标签栏 `+` 新建与导入**
-   - 右侧编辑器顶部多标签条支持多文档并行切换；点击 `+` 可一键新建符合 OOXML 标准的空白 16:9 `.pptx`，或导入本地 `.pptx` 文件继续编辑。
-3. **入口 3：对话输入框选区芯片（Chip）双向回跳（`conversation.composer.context`）**
-   - 在画布点选元素或框选区域后，系统通过选区总线向对话输入框注入结构化上下文芯片（`tdoc-selection://`）；点击输入框内的芯片可立即反向定位并闪烁高亮原幻灯片对应的页码、元素或框选区域。
+安装完成后**重启 DSH Desktop**（或重启 `dsh web` 并刷新浏览器）即可生效。
 
----
+### 方式 2：从 Release 安装包（`.tgz`）安装
 
-## 自由框选上下文索引协议
+前往 [Releases 页面](https://github.com/Entityname-Fuka/dsh-plugin-ppt-studio/releases) 下载最新版本的 `.tgz` 安装包，执行：
 
-点击画布右上角悬浮胶囊开关 **`自由框选模式`** 后，拖拽鼠标即可框选幻灯片上的任意区域：
+```bash
+dsh plugin --profile desktop add ./dsh-plugin-ppt-studio-<version>.tgz
+```
 
-- **0-based 与 `pt` 严格零换算对齐**：
-  - `page_index`、`shape_index`、表格 `row` / `col` 均采用 **0-based** 索引。
-  - 所有坐标与尺寸统一采用 **`pt`**（`960 × 540` 16:9 画布），与后端 `slide_*` 工具入参 1:1 对齐。
-- **精细相交快照**：
-  - 引擎实时计算框选矩形 `bbox_pt` 与页面元素的交集面积比 `overlap_ratio`，提取 `shape_id`、`shape_index`、`role`、`text_preview`、`table_cells`、`chart_summary` 与 `recommended_tools`。
-- **标准化协议封装**：
-  - 经 `docs:selectionChanged` / `docs:selectionSend` 事件总线去重同步后，生成 `tdoc-selection://<rangeId>` 资源块（`_meta.mentionType = "tencentDocsSelection"`），并在提交给 Agent 时序列化为标准 `<tencent_docs_selection><selection_payload format="json">...</selection_payload></tencent_docs_selection>` 上下文块，配合正文中 `@tdoc-selection#<timestamp>` 锚点使用。
+### 方式 3：本地源码开发与调试
+
+```bash
+git clone https://github.com/Entityname-Fuka/dsh-plugin-ppt-studio.git
+cd dsh-plugin-ppt-studio
+npm install
+npm run build
+
+# 挂载本地开发目录到 DSH Desktop
+dsh plugin --profile desktop add <path-to-repo>
+```
 
 ---
 
-## 离线预览、测试与截图命令
+## 快速上手
+
+1. **对话流 `.pptx` 产物卡片**：让 Agent 生成或修改 PPT 后，点击对话流中的橙色 `P` 卡片即可在右侧工作区打开并实时同步预览。
+2. **右侧多标签栏新建与导入**：点击编辑器顶部标签栏的 `+` 可一键新建空白 16:9 `.pptx`，或导入本地 `.pptx` 继续编辑。
+3. **精准引用给 Agent 协作修改**：
+   - 在画布点选元素、点击右上角 **「自由框选模式」** 框选局部区域，或点击 **「引用整页」**（画布右上角 / 缩略图悬浮按钮）；
+   - 引用会以原生 **「PPT 引用」芯片** 写入聊天输入框，补充修改指令后直接发送即可。
+
+---
+
+## 空间上下文索引协议
+
+插件在向 Agent 传递选区或整页上下文时遵循严格对齐规范：
+
+- **0-based 与 `pt` 零换算**：`page_index`、`shape_index`、表格 `row` / `col` 均为 **0-based**；坐标与尺寸统一采用 **`pt`**（`960 × 540` 16:9 画布），与后端 50 个 `slide_*` 工具入参 1:1 对齐。
+- **精细相交快照**：框选时自动计算选区矩形 `bbox_pt` 与页面元素的交集面积比 `overlap_ratio`，提取 `shape_id`、`shape_index`、`role`、`text_preview`、`table_cells`、`chart_summary` 与 `recommended_tools`。
+- **原生引用注入**：通过 DSH `InputActions.insertQuote(text, summary)` 渲染紧凑引用芯片，并在提交时自动携带结构化文本供 Agent 精准定位修改。
+
+---
+
+## 开发、测试与离线预览
 
 ```bash
 # 类型检查
 npm run typecheck
 
-# 运行全套 Vitest 自动化测试
+# 运行全套 Vitest 自动化测试（6 个测试文件，34 项用例）
 npm test
 
 # 构建插件包 (dist/core, dist/server, dist/client) 与独立预览宿主 (dist/)
@@ -83,3 +105,15 @@ python main.py
 # 无头静默渲染 1440x900 验收截图（不抢占桌面焦点）
 python main.py --screenshot shots/preview.png
 ```
+
+---
+
+## 更新日志
+
+- **v1.0.1（合并 [PR #1](https://github.com/Entityname-Fuka/dsh-plugin-ppt-studio/pull/1)，感谢 `@zenthos-z`）**
+  - 新增 `prepare` 钩子并将 `scripts/build-plugin.mjs` 加入 `files`，修复 `github:` 依赖安装后缺少 `dist/` 导致无法激活的问题；
+  - 将 `ppt-studio.css` 全局选择器收窄至 `.dsh-plugin-root`，彻底隔离宿主样式；
+  - 移除输入框上方多余悬浮选区条，改用 DSH 原生 `insertQuote` 引用芯片（`QuoteSummary`）；
+  - 新增 `GET /dsh-ppt-studio/api/asset` 本地图片代理端点与 `resolveImageSrc()`，修复幻灯片本地图片显示空白问题。
+- **v1.0.0**
+  - 首个完整版本：`.pptx` 自动拦截、50 个 `slide_*` 工具、系统级真全屏放映、双通道人工 Undo/Redo 与顶部历史下拉跳转、整页与框选引用。
